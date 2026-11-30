@@ -251,7 +251,7 @@ leaves every interruption in a state the stub turns into a rescue.
   written and read back.
 - **A double-read, compared, saved dump before any write.** The write re-reads the flash and
   refuses if it no longer equals the dump it was told to trust.
-- **The chip key must be `0x980F` and the flash ID `0x856014`.** No override.
+- **The chip key must be `0x980F` and the flash ID `0x856014` or `0xB36014`.** No override.
 - **Never flash anything that has not passed the checks**: the official V15 by its region hash,
   or a Felucca-family package the parser accepts.
 - **A full battery**, before the Transporter session and before the install that follows.

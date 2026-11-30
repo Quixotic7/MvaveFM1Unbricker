@@ -60,8 +60,9 @@ This tool is for you if **all** of these are true:
 AC791N). An update cannot erase it, and from it the flash can be read and rewritten.
 
 **If your FM-1 never shows up as `WL82 UBOOT1.00`** (nothing on USB at all, in any mode), this
-tool cannot reach it. The hardware route is the **FM-1 Transporter** (a Seeed XIAO RP2040 on the
-USB data lines that forces the chip into that mode): <https://github.com/kurogedelic/FM-1-transporter>.
+tool cannot reach it. The hardware route is the **FM-1 Transporter** (a Seeed XIAO RP2040, or a
+Raspberry Pi Pico 2 with two pull-down resistors, on the USB data lines that forces the chip into
+that mode): <https://github.com/kurogedelic/FM-1-transporter>.
 This repository has the step-by-step procedure for it, the parts, the wiring and a script that
 automates it: **[TRANSPORTER-GUIDE.md](TRANSPORTER-GUIDE.md)** and `fm1_transporter_recover.py`
 (it works on macOS, Linux and Windows: the Transporter is a serial port, no SCSI needed). That is
