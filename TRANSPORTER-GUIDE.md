@@ -56,7 +56,7 @@ The dump later showed why nothing could help from the outside (see [What the dum
 
 | part | used | notes |
 | --- | --- | --- |
-| Seeed Studio XIAO RP2040, pre-soldered headers | <https://www.amazon.com/dp/B0DRNTQ338> | RP2040 only. Not the RP2350 (its GPIO erratum and D+ pull-up break the Transporter) |
+| Seeed Studio XIAO RP2040, pre-soldered headers | <https://www.amazon.com/dp/B0DRNTQ338> | RP2040 recommended. A Raspberry Pi Pico 2 (RP2350) also works with two resistors: see [Raspberry Pi Pico 2](#raspberry-pi-pico-2-rp2350) |
 | USB-C male to 4-pin Dupont pigtail (red V+, white D-, green D+, black GND) | <https://www.amazon.com/dp/B0G1358FPH> | plugs into the FM-1's USB-C port; three of its four wires go to the XIAO |
 | a normal USB-C data cable | | XIAO to the computer |
 | a multimeter (optional, recommended) | | to confirm the pigtail's colours against the plug before wiring |
@@ -77,6 +77,25 @@ calls `pin_dp = 0`. D6 and D7 are the two pins farthest from the XIAO's USB-C co
 each edge. GND is the second pin from the USB-C end on the 5 V side. The pigtail's pins slide out
 of their housing so each can go onto its header pin. Swapped D+/D- damages nothing; the FM-1 is
 simply not detected. The FM-1 runs on its battery during all of this: **charge it fully first**.
+
+## Raspberry Pi Pico 2 (RP2350)
+
+Tested 2026-11-30: a Pico 2 recovered an FM-1 with the newer `0xB36014` flash (dark screen,
+boot loop, nothing on USB) to stock V15.
+
+- **Firmware:** `fm1_transporter_pico2.uf2` from the
+  [FM-1-transporter releases](https://github.com/kurogedelic/FM-1-transporter/releases) (v0.1.0).
+  Hold BOOTSEL, plug in, copy it to the `RP2350` drive. It has no loader built in: the recovery
+  script uploads `wl82loader.bin` (from `setup`) to it after the FM-1 reaches UBOOT.
+- **Wiring:** GP0 (pin 1) to D+, GP1 (pin 2) to D-, GND (pin 3) to GND, VBUS not connected.
+- **Pull-downs:** a resistor from GP0 to GND and one from GP1 to GND, about 6.8 kΩ (RP2350
+  erratum E9 needs 8.2 kΩ or less). Without them the key stops after a few dozen packets with
+  `D+ high in gap` while the FM-1 is still off, and the FM-1 is never keyed.
+- **Console:** keep the console port read from the moment the board starts, and never write to
+  it before the handoff; otherwise the board stops answering until it is unplugged. Pass
+  `--port` with the data port so the script reads the console before its first `ping`.
+- **Order:** FM-1 off, start `restore` (or `recover`) with `--port`, plug the Pico 2 in, switch
+  the FM-1 on once the console shows `KEY: sending`.
 
 ## Build and flash the Transporter
 
