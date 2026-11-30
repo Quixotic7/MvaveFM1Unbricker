@@ -80,8 +80,9 @@ simply not detected. The FM-1 runs on its battery during all of this: **charge i
 
 ## Raspberry Pi Pico 2 (RP2350)
 
-Tested 2026-11-30: a Pico 2 recovered an FM-1 with the newer `0xB36014` flash (dark screen,
-boot loop, nothing on USB) to stock V15.
+Tested 2026-11-30: a Pico 2 W recovered an FM-1 with the newer `0xB36014` flash (dark screen,
+boot loop, nothing on USB) to stock V15. The plain Pico 2 has the same chip and the same GP0/GP1
+pins; the W's radio uses other pins, and the `pico2` UF2 runs on it unchanged.
 
 - **Firmware:** `fm1_transporter_pico2.uf2` from the
   [FM-1-transporter releases](https://github.com/kurogedelic/FM-1-transporter/releases) (v0.1.0).
