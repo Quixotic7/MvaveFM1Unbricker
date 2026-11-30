@@ -113,6 +113,10 @@ assert WL82_LOADER_SHA256 == fu.WL82_LOADER_SHA256
 BOOTSEL_WAIT = 15.0
 REBOOT_WAIT = 20.0
 HINT_EVERY = 5.0
+HANDOFF_WAIT = 30.0                   # USB_KEY ACK -> pulses -> UBOOT READY on release builds
+CONSOLE_SETTLE = 2.0
+LOADER_CHUNK = 4096
+LOADER_SIZE = 24064                   # wl82loader.bin
 WAIT_HINT = ("the FM-1 has not answered the USB_KEY yet: switch it on now / check D+ D- GND / "
              "try rekey")
 
@@ -298,12 +302,15 @@ class MockTransporter:
     (the FM-1 never ACKs the USB_KEY: only ping answers), chip_key / flash_id,
     flaky_read=N (the N-th read returns one changed byte, consistently with its
     CRC, like an unstable flash read), wsec_errors={addr: "ERR write"}.
+    Release-UF2 behaviour: loader=False (no embedded loader until `ldr` uploads it),
+    uboot_after=N (the first N `status` replies say uboot=0, as during the pulse handoff).
     """
 
     port = "mock://fm1-transporter"
 
     def __init__(self, flash=None, chip_key=fu.EXPECTED_CHIP_KEY, flash_id=fu.EXPECTED_FLASH_ID,
-                 present=True, uboot=True, flaky_read=None, wsec_errors=None):
+                 present=True, uboot=True, flaky_read=None, wsec_errors=None, loader=True,
+                 uboot_after=0):
         if flash is None:
             flash = fu.synthetic_flash()
         if len(flash) != FLASH_SIZE:
@@ -311,6 +318,8 @@ class MockTransporter:
         self.flash = bytearray(flash)
         self.key, self.id = chip_key, flash_id
         self.present, self.uboot = present, uboot
+        self.loader = bytearray(LOADER_SIZE) if not loader else None
+        self.uboot_after = uboot_after
         self.flaky_read = flaky_read
         self.wsec_errors = dict(wsec_errors or {})
         self.timeout = 1.0
@@ -382,6 +391,8 @@ class MockTransporter:
                 self._emit("OK rekey")
             elif line.startswith("wsec "):
                 self._binary = (line, SECTOR)
+            elif line.startswith("ldr ") and len(line.split()) == 4:
+                self._binary = (line, int(line.split()[2]))
             else:
                 self._request(line, b"")
 
@@ -397,7 +408,12 @@ class MockTransporter:
             return
         cmd = argv[0]
         if cmd == "status":
-            self._emit("OK uboot=%d v15=0 loader=1 loader_running=0" % int(self.uboot))
+            uboot = self.uboot and self.uboot_after <= 0
+            self.uboot_after -= 1
+            self._emit("OK uboot=%d v15=0 loader=%d loader_running=0"
+                       % (int(uboot), int(self.loader is None)))
+        elif cmd == "ldr" and len(argv) == 4:
+            self._ldr(int(argv[1]), int(argv[2]), int(argv[3], 16), payload)
         elif not self.uboot:
             self._emit("ERR no-uboot")
         elif cmd == "info":
@@ -408,6 +424,15 @@ class MockTransporter:
             self._wsec(int(argv[1], 0), int(argv[2], 16), payload)
         else:
             self._emit("ERR unknown")
+
+    def _ldr(self, off, n, crc, payload):
+        if self.loader is None or off + n > LOADER_SIZE or zlib.crc32(payload) & 0xFFFFFFFF != crc:
+            self._emit("ERR ldr")
+            return
+        self.loader[off:off + n] = payload
+        if off + n == LOADER_SIZE:
+            self.loader = None      # complete: the firmware now reports loader=1
+        self._emit("OK")
 
     def _read(self, addr, n):
         if n == 0 or addr >= FLASH_SIZE or n > FLASH_SIZE - addr:
@@ -524,6 +549,11 @@ def connect(args):
     deadline = time.monotonic() + max(args.wait, 0)
     next_hint = time.monotonic() + HINT_EVERY
     while True:
+        # With a known port, read the console before the first ping: an unread console
+        # stalls the board, and a just-enumerated board needs a moment before it answers.
+        if args.port and _drain is None and os.path.exists(args.port):
+            start_console_drain(args.port)
+            time.sleep(CONSOLE_SETTLE)
         t = probe_port(args.port)
         if t is not None:
             log.info("Transporter data port %s", t.port)
@@ -704,6 +734,14 @@ def ensure_uboot(t: Transporter, st: dict, timeout=20.0) -> dict:
     """UBOOT is required for info/read/wsec; on stock V15 use the soft key."""
     if st.get("uboot") == "1":
         return st
+    # Release builds answer `status` at the USB_KEY ACK, before the pulse handoff brings UBOOT up.
+    poll_end = time.monotonic() + HANDOFF_WAIT
+    while (st.get("uboot") != "1" and st.get("v15") != "1" and time.monotonic() < poll_end
+           and not (_drain is not None and _drain.released)):
+        time.sleep(1)
+        st = wait_status(t, 5)
+    if st.get("uboot") == "1":
+        return st
     if st.get("v15") != "1":
         if _drain is not None and _drain.released:
             raise fu.UnbrickError(DROPPED_UBOOT)
@@ -747,7 +785,26 @@ def check_info(t: Transporter) -> str:
 def ready(t: Transporter, args) -> dict:
     st = wait_status(t, args.wait)
     log.info("Status      %s", " ".join("%s=%s" % kv for kv in st.items()))
-    return ensure_uboot(t, st)
+    st = ensure_uboot(t, st)
+    if st.get("loader") == "0":
+        upload_loader(t)
+        st["loader"] = "1"
+    return st
+
+
+def upload_loader(t: Transporter) -> None:
+    """Send wl82loader.bin to a Transporter built without it embedded (the release UF2s),
+    in the `ldr OFFSET LEN CRC32` chunks fm1t.py uses."""
+    data = read_checked(fu.DEFAULT_JL_DIR / fu.WL82_LOADER_REL, WL82_LOADER_SHA256,
+                        "JieLi loader wl82loader.bin", "Run `setup` first.")
+    for off in range(0, len(data), LOADER_CHUNK):
+        chunk = data[off:off + LOADER_CHUNK]
+        t.send("ldr %d %d %08X" % (off, len(chunk), zlib.crc32(chunk) & 0xFFFFFFFF), chunk)
+        reply = t._readline(5.0)
+        log.debug("< %s", reply)
+        if reply != "OK":
+            raise TransporterError("loader upload failed at %d: %r" % (off, reply))
+    log.info("Loader      uploaded to the Transporter (%d bytes)", len(data))
 
 
 # --------------------------------------------------------------------------

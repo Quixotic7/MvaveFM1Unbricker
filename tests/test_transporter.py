@@ -117,6 +117,25 @@ class MockProtocolTests(Base):
         self.assertEqual(data, bytes(m.flash[0x1000:0x3000]))
         self.assertEqual(t.request("bogus"), "ERR unknown")
 
+    def test_ensure_uboot_waits_through_handoff(self):
+        t, m = self.transporter(uboot_after=2)
+        st = t.status()
+        self.assertEqual(st["uboot"], "0")
+        with mock.patch.object(tr.time, "sleep"):
+            st = tr.ensure_uboot(t, st)
+        self.assertEqual(st["uboot"], "1")
+
+    def test_ready_uploads_missing_loader(self):
+        t, m = self.transporter(loader=False)
+        blob = bytes(range(256)) * (tr.LOADER_SIZE // 256) + bytes(tr.LOADER_SIZE % 256)
+        args = mock.Mock(wait=2)
+        with mock.patch.object(tr, "read_checked", return_value=blob):
+            st = tr.ready(t, args)
+        self.assertEqual(st["loader"], "1")
+        self.assertIsNone(m.loader)
+        self.assertEqual(t.status()["loader"], "1")
+        self.assertEqual(sum(r.startswith("ldr ") for r in m.requests), 6)
+
     def test_wsec_nor_semantics_and_gate(self):
         t, m = self.transporter()
         sec = bytes(range(256)) * 16
