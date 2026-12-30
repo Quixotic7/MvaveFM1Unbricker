@@ -669,6 +669,13 @@ class SpliceTests(unittest.TestCase):
         self.assertEqual(fu.sha256(out), tr.TRANSPORTER_UF2_SHA256)
         self.assertEqual(fu.sha256(out), "f275a52a0bd870c72f523ae28a54ac4d81dda9068a271318aa21dbdf95ef55ea")
 
+    @unittest.skipUnless(JL_LOADER.is_file(), "jl-uboot-tool checkout not available")
+    def test_real_splice_pico(self):
+        out = tr.splice_uf2(tr.PICO_PLACEHOLDER_UF2.read_bytes(),
+                            tr.PLACEHOLDER_PATTERN.read_bytes(), JL_LOADER.read_bytes())
+        self.assertEqual(fu.sha256(out), tr.PICO_TRANSPORTER_UF2_SHA256)
+        self.assertEqual(fu.sha256(out), "92960e0df66d40f01e8789f9ffcc2ea6dc10e16d7416f8c21b06c457f68c6b8c")
+
 
 def fake_jl_dir(root: Path, loader: bytes) -> Path:
     """What fm1_unbrick's setup accepts as an existing checkout at the pinned commit."""

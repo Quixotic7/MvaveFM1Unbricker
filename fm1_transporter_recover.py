@@ -109,6 +109,19 @@ PLACEHOLDER_UF2_SHA256 = "363ec4b98071a40a1eadec14574c936c78bd8f2afdf17cc890104e
 PLACEHOLDER_PATTERN_SHA256 = "25f62babdb1c62753f7e293338c8ee1b6f323aec9805644b794e6581e7c5bc29"
 WL82_LOADER_SHA256 = "d41da6126760c9d66660bcc0cac8d27d221806c5e369a8036921efe68dca5376"
 TRANSPORTER_UF2_SHA256 = "f275a52a0bd870c72f523ae28a54ac4d81dda9068a271318aa21dbdf95ef55ea"
+# The same Transporter built for an original Raspberry Pi Pico (RP2040) with software float/double
+# (the XIAO build panics with "missing double function" on some Picos); see TRANSPORTER-GUIDE.md.
+PICO_PLACEHOLDER_UF2 = TRANSPORTER_DIR / "fm1_transporter-pico-a632d92-placeholder.uf2"
+PICO_DEFAULT_UF2 = TRANSPORTER_DIR / "fm1_transporter_pico.uf2"
+PICO_PLACEHOLDER_UF2_SHA256 = "723bf7fd8c243eb9df1a9f6953aef6e34a44ab1010541da6e409e9d57e6a2104"
+PICO_TRANSPORTER_UF2_SHA256 = "92960e0df66d40f01e8789f9ffcc2ea6dc10e16d7416f8c21b06c457f68c6b8c"
+# board -> (placeholder firmware, its sha256, default output file, sha256 of the spliced result)
+BOARDS = {
+    "xiao": (PLACEHOLDER_UF2, PLACEHOLDER_UF2_SHA256, DEFAULT_UF2, TRANSPORTER_UF2_SHA256),
+    "pico": (PICO_PLACEHOLDER_UF2, PICO_PLACEHOLDER_UF2_SHA256, PICO_DEFAULT_UF2,
+             PICO_TRANSPORTER_UF2_SHA256),
+}
+KNOWN_TRANSPORTER_SHA256 = {b[3] for b in BOARDS.values()}
 assert WL82_LOADER_SHA256 == fu.WL82_LOADER_SHA256
 BOOTSEL_WAIT = 15.0
 REBOOT_WAIT = 20.0
@@ -1725,9 +1738,10 @@ def read_checked(path: Path, want: str, what: str, fix: str) -> bytes:
     return data
 
 
-def build_transporter_uf2(jl_dir: Path) -> bytes:
+def build_transporter_uf2(jl_dir: Path, board: str = "xiao") -> bytes:
     """Check the three inputs, splice, check the result: the firmware to flash."""
-    placeholder = read_checked(PLACEHOLDER_UF2, PLACEHOLDER_UF2_SHA256, "placeholder firmware",
+    placeholder_path, placeholder_sha, _default, result_sha = BOARDS[board]
+    placeholder = read_checked(placeholder_path, placeholder_sha, "placeholder firmware",
                                "This repository's transporter/ folder is damaged: download "
                                "the repository again.")
     pattern = read_checked(PLACEHOLDER_PATTERN, PLACEHOLDER_PATTERN_SHA256, "placeholder pattern",
@@ -1741,10 +1755,9 @@ def build_transporter_uf2(jl_dir: Path) -> bytes:
                            "once).") % jl_dir)
     out = splice_uf2(placeholder, pattern, loader)
     got = fu.sha256(out)
-    if got != TRANSPORTER_UF2_SHA256:
+    if got != result_sha:
         raise fu.UnbrickError("the spliced firmware has sha256 %s, expected %s; nothing was "
-                              "written. Download the repository again." % (got,
-                                                                           TRANSPORTER_UF2_SHA256))
+                              "written. Download the repository again." % (got, result_sha))
     log.info("  %-34s sha256 %s  OK", "spliced Transporter firmware", got)
     return out
 
@@ -1835,15 +1848,18 @@ def write_atomic(path: Path, data: bytes):
 
 
 def cmd_setup(args, input_fn=input):
-    jl_dir, out = Path(args.jl_dir), Path(args.uf2)
+    board = getattr(args, "board", "xiao")
+    result_sha = BOARDS[board][3]
+    jl_dir = Path(args.jl_dir)
+    out = Path(args.uf2) if args.uf2 else BOARDS[board][2]
     if args.check:
         log.info("Checking every fingerprint (nothing is downloaded or written):")
-        data = build_transporter_uf2(jl_dir)
+        data = build_transporter_uf2(jl_dir, board)
         if out.is_file():
             got = fu.sha256(out.read_bytes())
             if got != fu.sha256(data):
                 raise fu.UnbrickError("%s has sha256 %s, expected %s. %s to rebuild it."
-                                      % (out, got, TRANSPORTER_UF2_SHA256, RERUN_SETUP))
+                                      % (out, got, result_sha, RERUN_SETUP))
             log.info("  %-34s sha256 %s  OK", str(out), got)
         else:
             log.info("  %s is not built yet: run setup", out)
@@ -1854,18 +1870,18 @@ def cmd_setup(args, input_fn=input):
              fu.JLUB_COMMIT[:7])
     fetch_jlub(jl_dir)
     log.info("Step 2/4: checking the fingerprints of the firmware pieces")
-    data = build_transporter_uf2(jl_dir)
+    data = build_transporter_uf2(jl_dir, board)
     log.info("Step 3/4: the Transporter firmware file")
     if out.is_file() and out.read_bytes() == data:
         log.info("  %s is already built and correct", out)
     else:
         write_atomic(out, data)
-        if fu.sha256(out.read_bytes()) != TRANSPORTER_UF2_SHA256:
+        if fu.sha256(out.read_bytes()) != result_sha:
             raise fu.UnbrickError("%s does not read back correctly (disk problem?). %s."
                                   % (out, RERUN_SETUP))
         log.info("  wrote %s", out)
     log.info("Transporter firmware: %s", out.resolve())
-    log.info("  sha256 %s", TRANSPORTER_UF2_SHA256)
+    log.info("  sha256 %s", result_sha)
     log.info("Step 4/4: pyserial")
     ensure_pyserial(args, input_fn)
     log.info("Setup complete. Next: python3 fm1_transporter_recover.py wizard --v15 FM-1.fwsc")
@@ -2071,7 +2087,7 @@ class Wizard:
             log.warning("  DRY RUN: %s (a real run stops here)", msg)
         else:
             got = fu.sha256(uf2.read_bytes())
-            if got != TRANSPORTER_UF2_SHA256:
+            if got not in KNOWN_TRANSPORTER_SHA256:
                 raise fu.UnbrickError("the Transporter firmware %s is not the expected file "
                                       "(sha256 %s). %s, then start the wizard again"
                                       % (uf2, got, RERUN_SETUP))
@@ -2279,8 +2295,13 @@ def build_parser():
                     "transporter/fm1_transporter.uf2, install pyserial")
     p.add_argument("--jl-dir", default=str(fu.DEFAULT_JL_DIR),
                    help="jl-uboot-tool folder (default: %(default)s)")
-    p.add_argument("--uf2", default=str(DEFAULT_UF2),
-                   help="where to write the Transporter firmware (default: %(default)s)")
+    p.add_argument("--board", choices=sorted(BOARDS), default="xiao",
+                   help="xiao: Seeed XIAO RP2040 (default); pico: original Raspberry Pi Pico "
+                        "(RP2040), built with software float/double")
+    p.add_argument("--uf2", default=None,
+                   help="where to write the Transporter firmware (default: "
+                        "transporter/fm1_transporter.uf2, or fm1_transporter_pico.uf2 for "
+                        "--board pico)")
     p.add_argument("--yes", action="store_true", help="install pyserial without asking")
     p.add_argument("--check", action="store_true",
                    help="only verify the four sha256s (placeholder, pattern, loader, result)")
