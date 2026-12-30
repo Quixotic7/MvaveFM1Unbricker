@@ -11,3 +11,5 @@ __pycache__/
 *.fwsc
 transporter/fm1_transporter.uf2
 transporter/fm1_transporter.uf2.tmp
+transporter/fm1_transporter_pico.uf2
+transporter/fm1_transporter_pico.uf2.tmp

@@ -19,3 +19,14 @@ flash, `transporter/fm1_transporter.uf2` (not committed).
 The spliced file is byte-identical to a build made with the real loader present (checked 2026-10-09 against the
 build that recovered the author's unit). To rebuild the placeholder yourself: build the Transporter as its README says
 with `-DFM1T_LOADER_BIN=placeholder_loader.pattern`; `setup --check` verifies all four hashes.
+
+## Pico build
+
+`fm1_transporter-pico-a632d92-placeholder.uf2` (sha256 `723bf7fd8c243eb9df1a9f6953aef6e34a44ab1010541da6e409e9d57e6a2104`)
+is the same Transporter commit built for an original **Raspberry Pi Pico (RP2040)**
+(`-DPICO_BOARD=pico`, pico-sdk 2.2.0, Arm GCC 15.2.0) with software float/double
+(`pico_set_double_implementation`/`pico_set_float_implementation` = `compiler`), because the
+XIAO build panics with `missing double function` on some Picos. It uses the same placeholder pattern.
+`python3 fm1_transporter_recover.py setup --board pico` splices the loader in and writes
+`fm1_transporter_pico.uf2` (sha256 `92960e0df66d40f01e8789f9ffcc2ea6dc10e16d7416f8c21b06c457f68c6b8c`, not committed);
+`setup --board pico --check` verifies all four hashes.

@@ -127,7 +127,7 @@ the FM-1 has answered the USB_KEY: that is normal.
 
 An original Raspberry Pi Pico uses the same RP2040 and the same GPIOs as the XIAO, so the wiring
 is the same: GP0 (physical pin 1) to D+, GP1 (physical pin 2) to D-, GND (physical pin 3) to GND,
-VBUS not connected. **The prebuilt `fm1_transporter.uf2` panics on at least some Picos**, so rebuild it as below.
+VBUS not connected. **The XIAO build (`fm1_transporter.uf2`) panics on at least some Picos**, so use the Pico build below.
 (Reported on a Pico running the prebuilt XIAO firmware; the XIAO itself is unaffected.)
 
 **Symptom.** The FM-1 ACKs the key, then the console shows:
@@ -144,18 +144,32 @@ and the wizard waits forever with "the FM-1 has not answered the USB_KEY yet". T
 (`elapsed_us / 1000.0` in `pulse_phase`, `src/recovery.c`): double-precision maths goes to the
 RP2040 boot ROM's double routines, and on that Pico the lookup fails.
 
-**Fix.** Build the Transporter as in the previous section, with `-DPICO_BOARD=pico`, after adding
-these two lines to the Transporter's `CMakeLists.txt`, just before `pico_add_extra_outputs(${TARGET})`:
+**Fix.** This repository ships a Pico build (`transporter/fm1_transporter-pico-a632d92-placeholder.uf2`,
+the same Transporter commit built with `-DPICO_BOARD=pico` and software float/double maths instead of
+the boot ROM's, which is what avoids the crash). Make the firmware and flash it:
+
+```sh
+python3 fm1_transporter_recover.py setup --board pico      # writes transporter/fm1_transporter_pico.uf2
+python3 fm1_transporter_recover.py flash-xiao transporter/fm1_transporter_pico.uf2
+python3 fm1_transporter_recover.py wizard --v15 FM-1.fwsc --uf2 transporter/fm1_transporter_pico.uf2
+```
+
+(`flash-xiao` works for a Pico too. Or hold BOOTSEL while plugging the Pico in and copy the `.uf2`
+onto the `RPI-RP2` drive.) At wizard step 1, if the Pico already has the firmware, answer `skip`.
+
+To build it yourself instead: build the Transporter as in the previous section with
+`-DPICO_BOARD=pico`, after adding these two lines to its `CMakeLists.txt` just before
+`pico_add_extra_outputs(${TARGET})`:
 
 ```cmake
     pico_set_double_implementation(${TARGET} compiler)
     pico_set_float_implementation(${TARGET} compiler)
 ```
 
-(Software maths instead of the boot ROM's; nothing in the recovery depends on it.)
-Then put it on the Pico: hold BOOTSEL while plugging it in and copy the `.uf2` onto the `RPI-RP2`
-drive, or `python3 fm1_transporter_recover.py flash-xiao build/fm1_transporter.uf2`. In the wizard,
-answer `skip` at step 1, otherwise it flashes the prebuilt (crashing) firmware over yours.
+The shipped Pico placeholder was built with Fedora's Arm GCC 15.2.0 and pico-sdk 2.2.0, so it is
+not byte-for-byte what the XIAO build's Arm GNU 14.2.Rel1 would give; `setup --board pico` checks
+its sha256 like the XIAO one. Spliced with the real loader it is identical to a firmware that
+recovered a hard-bricked FM-1 on an original Pico.
 
 **Restart the Pico for real.** The wizard cannot restart the Transporter; only unplugging the Pico
 does. If the Pico boots while the FM-1 is already on, the console says
