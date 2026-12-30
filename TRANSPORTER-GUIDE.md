@@ -56,7 +56,7 @@ The dump later showed why nothing could help from the outside (see [What the dum
 
 | part | used | notes |
 | --- | --- | --- |
-| Seeed Studio XIAO RP2040, pre-soldered headers | <https://www.amazon.com/dp/B0DRNTQ338> | RP2040 only. Not the RP2350 (its GPIO erratum and D+ pull-up break the Transporter) |
+| Seeed Studio XIAO RP2040, pre-soldered headers | <https://www.amazon.com/dp/B0DRNTQ338> | RP2040 only. Not the RP2350 (its GPIO erratum and D+ pull-up break the Transporter). An original Raspberry Pi Pico (RP2040) also works with a rebuilt firmware: see [Raspberry Pi Pico (RP2040)](#raspberry-pi-pico-rp2040) |
 | USB-C male to 4-pin Dupont pigtail (red V+, white D-, green D+, black GND) | <https://www.amazon.com/dp/B0G1358FPH> | plugs into the FM-1's USB-C port; three of its four wires go to the XIAO |
 | a normal USB-C data cable | | XIAO to the computer |
 | a multimeter (optional, recommended) | | to confirm the pigtail's colours against the plug before wiring |
@@ -122,6 +122,47 @@ The board reboots as **FM-1 Transporter** (USB `2E8A:000A`) with two serial port
 a console that prints `KEY: n packets` while it waits for the FM-1; the second is the data port
 the scripts talk to. The data port answers `ping` at once but every other request waits until
 the FM-1 has answered the USB_KEY: that is normal.
+
+## Raspberry Pi Pico (RP2040)
+
+An original Raspberry Pi Pico uses the same RP2040 and the same GPIOs as the XIAO, so the wiring
+is the same: GP0 (physical pin 1) to D+, GP1 (physical pin 2) to D-, GND (physical pin 3) to GND,
+VBUS not connected. **The prebuilt `fm1_transporter.uf2` panics on at least some Picos**, so rebuild it as below.
+(Reported on a Pico running the prebuilt XIAO firmware; the XIAO itself is unaffected.)
+
+**Symptom.** The FM-1 ACKs the key, then the console shows:
+
+```
+ACK (data line held low) after 32730 packets
+PULSE: D+ high (ROM pull-up), sending 4 us pulses every 1 ms
+*** PANIC ***
+missing double function
+```
+
+and the wizard waits forever with "the FM-1 has not answered the USB_KEY yet". The wiring is fine
+(the ACK proves it); the Transporter has crashed. The crash is in a log line
+(`elapsed_us / 1000.0` in `pulse_phase`, `src/recovery.c`): double-precision maths goes to the
+RP2040 boot ROM's double routines, and on that Pico the lookup fails.
+
+**Fix.** Build the Transporter as in the previous section, with `-DPICO_BOARD=pico`, after adding
+these two lines to the Transporter's `CMakeLists.txt`, just before `pico_add_extra_outputs(${TARGET})`:
+
+```cmake
+    pico_set_double_implementation(${TARGET} compiler)
+    pico_set_float_implementation(${TARGET} compiler)
+```
+
+(Software maths instead of the boot ROM's; nothing in the recovery depends on it.)
+Then put it on the Pico: hold BOOTSEL while plugging it in and copy the `.uf2` onto the `RPI-RP2`
+drive, or `python3 fm1_transporter_recover.py flash-xiao build/fm1_transporter.uf2`. In the wizard,
+answer `skip` at step 1, otherwise it flashes the prebuilt (crashing) firmware over yours.
+
+**Restart the Pico for real.** The wizard cannot restart the Transporter; only unplugging the Pico
+does. If the Pico boots while the FM-1 is already on, the console says
+`D+ already pulled up ... skipping USB_KEY`, the key is never sent, and `status` reports
+`uboot=0 v15=0` ("no device mounted yet" on the console). Switch the FM-1 fully off, unplug and
+replug the Pico, check the console shows `KEY: sending 0x16EF`, and only then switch the FM-1 on.
+This applies to the XIAO as well.
 
 ## The procedure
 
